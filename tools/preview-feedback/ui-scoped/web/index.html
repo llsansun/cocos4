@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cocos expedition replay</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #121a27; }
+  #GameDiv, #Cocos3dGameContainer, #GameCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #GameCanvas { outline: none; touch-action: none; }
+  #failure { position: fixed; color: #ff99a6; white-space: pre-wrap; pointer-events: none; }
+</style>
+<div id="GameDiv"><div id="Cocos3dGameContainer"><canvas id="GameCanvas" tabindex="0" aria-label="Expedition game"></canvas></div></div>
+<pre id="failure" hidden></pre>
+<script type="module" src="./fixture.mjs"></script>
+</html>

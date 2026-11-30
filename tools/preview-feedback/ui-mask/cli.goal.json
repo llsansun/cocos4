@@ -1,0 +1,310 @@
+{
+  "schemaVersion": 1,
+  "viewport": {
+    "width": 960,
+    "height": 640
+  },
+  "steps": [
+    {
+      "id": "real-rotated-rounded-scene",
+      "expect": [
+        {
+          "path": "/gameplay/components/path:~1Canvas::MaskClickController[2]/fields/clicks",
+          "equals": 0
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1MaskPanel/rotationEuler",
+          "equals": [
+            0,
+            0,
+            25
+          ]
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton/screenGeometry/maskAncestors",
+          "equals": [
+            "path:/Canvas/MaskPanel"
+          ]
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1MaskPanel~1ParentLabel/text",
+          "equals": "MASKED PARENT\nTEXT GEOMETRY"
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/status",
+          "equals": "ok"
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/0",
+          "approx": {
+            "value": 34,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/1",
+          "approx": {
+            "value": 197,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/2",
+          "approx": {
+            "value": 94,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/3",
+          "approx": {
+            "value": 255,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/status",
+          "equals": "ok"
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/0",
+          "approx": {
+            "value": 18,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/1",
+          "approx": {
+            "value": 26,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/2",
+          "approx": {
+            "value": 39,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/3",
+          "approx": {
+            "value": 255,
+            "tolerance": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "inside-click",
+      "action": {
+        "type": "click",
+        "target": "path:/Canvas/MaskPanel/ParentLabel/ActionButton",
+        "localPoint": {
+          "x": -20,
+          "y": -15
+        }
+      },
+      "expect": [
+        {
+          "path": "/gameplay/components/path:~1Canvas::MaskClickController[2]/fields/clicks",
+          "equals": 1
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1ActionCount/text",
+          "equals": "Actions: 1"
+        },
+        {
+          "path": "events",
+          "contains": {
+            "kind": "browser-pointer",
+            "detail": {
+              "eventType": "pointerup",
+              "trusted": true,
+              "onGameCanvas": true
+            }
+          }
+        },
+        {
+          "path": "events",
+          "contains": {
+            "kind": "ui-event",
+            "detail": {
+              "eventType": "click",
+              "nodeId": "path:/Canvas/MaskPanel/ParentLabel/ActionButton"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "outside-rounded-corner",
+      "action": {
+        "type": "click",
+        "target": "path:/Canvas/MaskPanel/ParentLabel/ActionButton",
+        "localPoint": {
+          "x": 30,
+          "y": 30
+        }
+      },
+      "holdMs": 200,
+      "expect": [
+        {
+          "path": "/gameplay/components/path:~1Canvas::MaskClickController[2]/fields/clicks",
+          "equals": 1
+        },
+        {
+          "path": "/gameplay/components/path:~1Canvas::MaskClickController[2]/fields/clicks",
+          "sameAs": {
+            "step": "inside-click"
+          }
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1ActionCount/text",
+          "equals": "Actions: 1"
+        },
+        {
+          "path": "events",
+          "contains": {
+            "kind": "browser-pointer",
+            "detail": {
+              "eventType": "pointerup",
+              "trusted": true,
+              "onGameCanvas": true
+            }
+          }
+        },
+        {
+          "path": "events",
+          "contains": {
+            "kind": "input",
+            "detail": {
+              "eventType": "touch-start",
+              "scope": "global-input-dispatch-not-UI-target"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "same-frame-engine-evidence",
+      "expect": [
+        {
+          "path": "render.uiTrace.status",
+          "equals": "complete"
+        },
+        {
+          "path": "render.uiTrace.submissions",
+          "count": {
+            "min": 1,
+            "max": 64
+          }
+        },
+        {
+          "path": "render.uiTrace.batches",
+          "count": {
+            "min": 1,
+            "max": 64
+          }
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1MaskPanel/components/1/inputHitShape",
+          "equals": {
+            "kind": "rounded-rect",
+            "localBounds": {
+              "left": -150,
+              "bottom": -100,
+              "right": 150,
+              "top": 100
+            },
+            "radius": 60,
+            "inverted": false
+          }
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1MaskPanel~1ParentLabel/components/1/meshGeometry/space",
+          "equals": "node-local-assembler-vertices"
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1MaskPanel~1ParentLabel/components/1/meshGeometry/vertexCount",
+          "range": {
+            "min": 4,
+            "max": 4096
+          }
+        },
+        {
+          "path": "/scene/byId/path:~1Canvas~1MaskPanel~1ParentLabel/components/1/meshGeometry/batchIds",
+          "count": {
+            "min": 1,
+            "max": 64
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/status",
+          "equals": "ok"
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/0",
+          "approx": {
+            "value": 34,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/1",
+          "approx": {
+            "value": 197,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/2",
+          "approx": {
+            "value": 94,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1InsideSample::interior/rgba/3",
+          "approx": {
+            "value": 255,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/status",
+          "equals": "ok"
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/0",
+          "approx": {
+            "value": 18,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/1",
+          "approx": {
+            "value": 26,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/2",
+          "approx": {
+            "value": 39,
+            "tolerance": 2
+          }
+        },
+        {
+          "path": "/render/samples/path:~1Canvas~1MaskPanel~1ParentLabel~1ActionButton~1CornerSample::interior/rgba/3",
+          "approx": {
+            "value": 255,
+            "tolerance": 2
+          }
+        }
+      ]
+    }
+  ]
+}

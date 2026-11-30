@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "kind": "game-effect",
+  "viewport": { "width": 960, "height": 640 },
+  "steps": [
+    {
+      "id": "initial",
+      "expect": [
+        { "type": "text", "target": "settlement.score", "equals": "Score: 0" },
+        { "type": "text", "target": "settlement.status", "equals": "Result closed" }
+      ]
+    },
+    {
+      "id": "open-result",
+      "actions": [{ "click": "settlement.open" }],
+      "expect": [
+        { "type": "activation", "target": "settlement.open", "occurred": true },
+        { "type": "text", "target": "settlement.status", "equals": "Result open" },
+        { "type": "text", "target": "settlement.title", "equals": "Expedition complete" },
+        { "type": "screenColor", "point": { "x": 674, "y": 167 }, "rgba": [41, 113, 137, 255], "tolerance": 2 },
+        { "type": "screenColor", "point": { "x": 295, "y": 397 }, "rgba": [41, 113, 137, 255], "tolerance": 2 }
+      ]
+    },
+    {
+      "id": "block-background-click",
+      "actions": [{ "tap": { "x": 335, "y": 252 } }],
+      "expect": [
+        { "type": "activation", "target": "settlement.background", "occurred": false },
+        { "type": "text", "target": "settlement.score", "equals": "Score: 0" },
+        { "type": "screenColor", "point": { "x": 674, "y": 167 }, "rgba": [41, 113, 137, 255], "tolerance": 2 }
+      ]
+    },
+    {
+      "id": "confirm-result",
+      "actions": [{ "click": "settlement.confirm" }],
+      "expect": [
+        { "type": "activation", "target": "settlement.confirm", "occurred": true },
+        { "type": "text", "target": "settlement.status", "equals": "Result confirmed" },
+        { "type": "screenColor", "point": { "x": 674, "y": 167 }, "rgba": [22, 38, 58, 255], "tolerance": 2 },
+        { "type": "screenColor", "point": { "x": 295, "y": 397 }, "rgba": [22, 38, 58, 255], "tolerance": 2 }
+      ]
+    },
+    {
+      "id": "restore-background-click",
+      "actions": [{ "tap": { "x": 335, "y": 252 } }],
+      "expect": [
+        { "type": "activation", "target": "settlement.background", "occurred": true },
+        { "type": "text", "target": "settlement.score", "equals": "Score: 1" }
+      ]
+    }
+  ]
+}

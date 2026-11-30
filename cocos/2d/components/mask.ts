@@ -360,6 +360,38 @@ export class Mask extends Component {
     }
 
     /**
+     * Describes the local input hit shape. Stencil masks use a rectangular
+     * input fallback. This shape does not describe stencil pixel coverage.
+     * @engineInternal
+     */
+    public getHitTestShape (): {
+        kind: 'rect' | 'rounded-rect' | 'ellipse' | 'rect-fallback';
+        localBounds: { left: number; bottom: number; right: number; top: number };
+        radius: number | null;
+        inverted: boolean;
+    } | null {
+        const transform = this.node._getUITransformComp();
+        if (!transform) return null;
+        const { width, height } = transform.contentSize;
+        const anchor = transform.anchorPoint;
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0
+            || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) return null;
+        const left = -anchor.x * width;
+        const bottom = -anchor.y * height;
+        const radius = this.type === MaskType.GRAPHICS_RECT ? this._getRectRadius(width, height) : null;
+        let kind: 'rect' | 'rounded-rect' | 'ellipse' | 'rect-fallback';
+        if (radius !== null) kind = radius > 0 ? 'rounded-rect' : 'rect';
+        else if (this.type === MaskType.GRAPHICS_ELLIPSE) kind = 'ellipse';
+        else if (this.type === MaskType.GRAPHICS_STENCIL || this.type === MaskType.SPRITE_STENCIL) kind = 'rect-fallback';
+        else return null;
+        return { kind, localBounds: { left, bottom, right: left + width, top: bottom + height }, radius, inverted: this._inverted };
+    }
+
+    private _getRectRadius (width: number, height: number): number {
+        return Math.min(this._radius, width / 2, height / 2);
+    }
+
+    /**
      * @en Hit test with point in World Space.
      * @zh 世界空间中的点击测试。
      * @param worldPt @en point in World Space. @zh 世界空间中的点击点。
@@ -381,7 +413,7 @@ export class Mask extends Component {
         let result = false;
         if (this.type === MaskType.GRAPHICS_RECT) {
             result = testPt.x >= 0 && testPt.y >= 0 && testPt.x <= w && testPt.y <= h;
-            const radius = Math.min(this._radius, w / 2, h / 2);
+            const radius = this._getRectRadius(w, h);
             if (result && radius > 0) {
                 let dx = 0;
                 let dy = 0;
@@ -470,7 +502,7 @@ export class Mask extends Component {
         const x = -width * ap.x;
         const y = -height * ap.y;
         if (this._type === MaskType.GRAPHICS_RECT) {
-            const radius = Math.min(this._radius, width / 2, height / 2);
+            const radius = this._getRectRadius(width, height);
             if (radius > 0) {
                 graphics.roundRect(x, y, width, height, radius);
             } else {

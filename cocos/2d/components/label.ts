@@ -179,6 +179,36 @@ ccenum(CacheMode);
 @menu('2D/Label')
 export class Label extends UIRenderer {
     /**
+     * Reads the assembler's local vertex bounds without updating render data.
+     * TTF labels can submit a textured quad containing transparent padding.
+     * Use a matching frame's submission evidence to establish that it was submitted.
+     * @engineInternal
+     */
+    public getRenderMeshBounds (): {
+        min: { x: number; y: number; z: number };
+        max: { x: number; y: number; z: number };
+        vertexCount: number;
+    } | null {
+        const data = this.renderData;
+        const count = data?.vertexCount ?? 0;
+        if (!data || !count || count > 8192 || data.dataLength !== count) return null;
+        const min = { x: Infinity, y: Infinity, z: Infinity };
+        const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+        const vertices = data.data;
+        for (let i = 0; i < count; ++i) {
+            const { x, y, z } = vertices[i];
+            if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+            min.x = Math.min(min.x, x);
+            min.y = Math.min(min.y, y);
+            min.z = Math.min(min.z, z);
+            max.x = Math.max(max.x, x);
+            max.y = Math.max(max.y, y);
+            max.z = Math.max(max.z, z);
+        }
+        return { min, max, vertexCount: count };
+    }
+
+    /**
      * @en Enum for horizontal text alignment.
      *
      * @zh 文本横向对齐类型。

@@ -52,6 +52,10 @@ import { RenderingSubMesh } from '../../asset/assets';
 import { IAssembler } from './base';
 import { RenderEntityFillColorType } from './render-entity';
 import type { Director } from '../../game/director';
+import type { Label } from '../components/label';
+import { getClassName } from '../../core/utils/js-typed';
+import { UIRenderTraceRecorder, resolveUIRenderTraceOptions } from './batcher-2d-trace';
+import type { UIRenderTraceOptions, UIRenderTraceSnapshot } from './batcher-2d-trace';
 
 let sorting2DCount = 0;
 
@@ -158,10 +162,84 @@ export class Batcher2D implements IBatcher {
 
     private _recordedRendererInfoQueue: RecordedRendererInfo[] = [];
 
+    private _nextRenderTrace: UIRenderTraceRecorder | null = null;
+    private _renderTrace: UIRenderTraceRecorder | null = null;
+    private _completedRenderTrace: Readonly<UIRenderTraceSnapshot> | null = null;
+    private _renderTraceRequestId = 0;
+    private _renderTraceScreen: RenderRoot2D | null = null;
+    private _renderTraceUpdating = false;
+    private _renderTraceCommitSequence = 0;
+
+    /**
+     * Requests bounded CPU submission evidence for the next Batcher2D update.
+     * Call before that update (for example after the previous frame's draw).
+     * No per-update trace objects are allocated unless explicitly requested.
+     * Only one request may be pending; requesting during update is rejected.
+     * @engineInternal
+     */
+    public requestRenderTrace (options: UIRenderTraceOptions = {}): number {
+        const limits = resolveUIRenderTraceOptions(options);
+        if (this._nextRenderTrace || this._renderTraceUpdating) throw new Error('A render trace is pending or Batcher2D is updating');
+        if (this._renderTraceRequestId >= Number.MAX_SAFE_INTEGER) throw new Error('Render trace request identity exhausted');
+        const recorder = new UIRenderTraceRecorder(++this._renderTraceRequestId, limits);
+        this._completedRenderTrace = null;
+        if (JSB) {
+            recorder.begin((cclegacy.director as Director).getTotalFrames());
+            this._completedRenderTrace = recorder.finish('unsupported', 'native-batcher-not-instrumented');
+        } else {
+            this._nextRenderTrace = recorder;
+        }
+        return recorder.requestId;
+    }
+
+    /**
+     * Returns immutable request-matched evidence, also after normal batch reset.
+     * It does not certify camera selection, GPU drawing or pixel contribution.
+     * @engineInternal
+     */
+    public readRenderTrace (requestId: number): Readonly<UIRenderTraceSnapshot> | null {
+        return this._completedRenderTrace?.requestId === requestId ? this._completedRenderTrace : null;
+    }
+
     constructor (private _root: Root) {
         this.device = _root.device;
         this._batches = new CachedArray(64);
         this._drawBatchPool = new Pool(() => new DrawBatch2D(), 128, (obj) => obj.destroy(this));
+    }
+
+    private _recordTraceSubmission (
+        comp: UIRenderer | UIMeshRenderer, data: BaseRenderData | null, frame: TextureBase | SpriteFrame | null,
+        buffer: MeshBuffer | null, firstIndex: number | null, indexCount: number | null, reason?: string,
+    ): void {
+        const trace = this._renderTrace;
+        if (!trace || !trace.wantSubmission()) return;
+        try {
+            const type = getClassName(comp).slice(0, 128);
+            const material = comp instanceof UIRenderer ? comp.getRenderMaterial(0) : null;
+            const chunk = data?.chunk;
+            const labelMesh = !reason && type === 'cc.Label' ? (comp as Label).getRenderMeshBounds() : undefined;
+            trace.addSubmission({ nodeUuid: comp.node.uuid, componentUuid: comp.uuid, type,
+                screenUuid: this._renderTraceScreen?.node.uuid ?? null,
+                accessorId: chunk?.vertexAccessor.id ?? null, bufferId: chunk?.bufferId ?? null,
+                firstIndex, indexCount, materialUuid: material?.uuid ?? null, effect: material?.effectName?.slice(0, 256) ?? null,
+                textureUuid: frame?.uuid ?? null, stencilStage: comp.stencilStage ?? null,
+                ...(reason && { reason }), ...(labelMesh !== undefined && { labelMesh }) }, buffer);
+        } catch {
+            trace.abort('component-trace-read-failed');
+        }
+    }
+
+    private _recordTraceBatch (batch: DrawBatch2D, buffer: MeshBuffer | null, kind: string): void {
+        const trace = this._renderTrace;
+        if (!trace || !trace.wantBatch()) return;
+        try {
+            const ia = batch.inputAssembler;
+            trace.addBatch({ screenUuid: this._renderTraceScreen?.node.uuid ?? null, kind,
+                firstIndex: ia?.firstIndex ?? null, indexCount: ia?.indexCount ?? null,
+                visFlags: batch.visFlags, passCount: batch.passes.length, textureHash: batch.textureHash }, batch, buffer);
+        } catch {
+            trace.abort('batch-trace-read-failed');
+        }
     }
 
     private getRecordedRendererInfoQueue (): RecordedRendererInfo[] {
@@ -173,6 +251,8 @@ export class Batcher2D implements IBatcher {
     }
 
     public destroy (): void {
+        this._nextRenderTrace = this._renderTrace = null;
+        this._completedRenderTrace = null;
         this._recordedRendererInfoQueue.length = 0;
 
         for (let i = 0; i < this._batches.length; i++) {
@@ -271,51 +351,72 @@ export class Batcher2D implements IBatcher {
     }
 
     public update (): void {
-        if (JSB) {
-            return;
+        if (JSB) return;
+        const previousUpdating = this._renderTraceUpdating;
+        const previousScreen = this._renderTraceScreen;
+        if (previousUpdating && this._renderTrace) this._renderTrace.abort('reentrant-batcher-update');
+        const trace = this._nextRenderTrace;
+        if (trace) {
+            this._nextRenderTrace = null;
+            this._renderTrace = trace;
+            this._renderTraceCommitSequence = 0;
+            trace.begin((cclegacy.director as Director).getTotalFrames());
         }
+        this._renderTraceUpdating = true;
+        let completed = false;
+        try {
+            const screens = this._screens;
+            let offset = 0;
+            for (let i = 0; i < screens.length; ++i) {
+                const screen = screens[i];
+                const scene = screen._getRenderScene();
+                if (!screen.enabledInHierarchy || !scene) {
+                    continue;
+                }
+                this._renderTraceScreen = screen;
+                // Reset state and walk
+                this._opacityDirty = 0;
+                this._pOpacity = 1;
 
-        const screens = this._screens;
-        let offset = 0;
-        for (let i = 0; i < screens.length; ++i) {
-            const screen = screens[i];
-            const scene = screen._getRenderScene();
-            if (!screen.enabledInHierarchy || !scene) {
-                continue;
-            }
-            // Reset state and walk
-            this._opacityDirty = 0;
-            this._pOpacity = 1;
+                this.walk(screen.node);
 
-            this.walk(screen.node);
+                if (USE_SORTING_2D && sorting2DCount > 0) {
+                    this._flushRecordedUIRenderers();
+                }
 
-            if (USE_SORTING_2D && sorting2DCount > 0) {
-                this._flushRecordedUIRenderers();
-            }
+                this.autoMergeBatches(this._currComponent!);
+                this.resetRenderStates();
 
-            this.autoMergeBatches(this._currComponent!);
-            this.resetRenderStates();
+                let batchPriority = 0;
+                if (this._batches.length > offset) {
+                    for (; offset < this._batches.length; ++offset) {
+                        const batch = this._batches.array[offset];
 
-            let batchPriority = 0;
-            if (this._batches.length > offset) {
-                for (; offset < this._batches.length; ++offset) {
-                    const batch = this._batches.array[offset];
-
-                    if (batch.model) {
-                        const subModels = batch.model.subModels;
-                        for (let j = 0; j < subModels.length; j++) {
-                            subModels[j].priority = batchPriority++;
+                        if (batch.model) {
+                            const subModels = batch.model.subModels;
+                            for (let j = 0; j < subModels.length; j++) {
+                                subModels[j].priority = batchPriority++;
+                            }
+                        } else {
+                            batch.descriptorSet = this._descriptorSetCache.getDescriptorSet(batch);
                         }
-                    } else {
-                        batch.descriptorSet = this._descriptorSetCache.getDescriptorSet(batch);
+                        scene.addBatch(batch);
+                        if (this._renderTrace) this._renderTrace.submitBatch(batch);
                     }
-                    scene.addBatch(batch);
                 }
             }
-        }
 
-        if (USE_SORTING_2D && sorting2DCount > 0) {
-            recordedRendererInfoPool.reset();
+            if (USE_SORTING_2D && sorting2DCount > 0) {
+                recordedRendererInfoPool.reset();
+            }
+            completed = true;
+        } finally {
+            this._renderTraceUpdating = previousUpdating;
+            this._renderTraceScreen = previousScreen;
+            if (trace) {
+                this._renderTrace = null;
+                this._completedRenderTrace = trace.finish(completed ? 'complete' : 'aborted', completed ? undefined : 'batcher-update-threw');
+            }
         }
     }
 
@@ -481,7 +582,22 @@ export class Batcher2D implements IBatcher {
             }
         }
 
+        const trace = this._renderTrace;
+        const traceSequence = trace ? ++this._renderTraceCommitSequence : 0;
+        const traceChunk = trace ? renderData?.chunk : null;
+        const traceStart = traceChunk?.meshBuffer.indexOffset ?? null;
         if (assembler.fillBuffers) assembler.fillBuffers(comp, this);
+        if (trace) {
+            const traceEnd = traceChunk?.meshBuffer.indexOffset ?? null;
+            const reason = this._renderTraceCommitSequence !== traceSequence ? 'reentrant-component-fill'
+                : this._currStaticRoot ? 'static-batch-build'
+                    : renderData?._isMeshBuffer ? 'mesh-render-data'
+                        : !assembler.fillBuffers ? 'assembler-fill-unavailable'
+                            : !traceChunk || renderData?.chunk !== traceChunk || traceStart === null || traceEnd === null || traceEnd < traceStart
+                                ? 'unstable-static-vb-range' : undefined;
+            this._recordTraceSubmission(comp, renderData, frame, traceChunk?.meshBuffer ?? null,
+                traceStart, traceStart !== null && traceEnd !== null ? traceEnd - traceStart : null, reason);
+        }
     }
 
     /**
@@ -527,6 +643,10 @@ export class Batcher2D implements IBatcher {
         }
         curDrawBatch.fillPasses(mat || null, depthStencil, dssHash, null);
         this._batches.push(curDrawBatch);
+        if (this._renderTrace) {
+            this._recordTraceSubmission(renderComp, renderComp.renderData, tex ?? null, null, null, null, 'custom-ia');
+            this._recordTraceBatch(curDrawBatch, null, 'custom-ia');
+        }
     }
 
     /**
@@ -580,6 +700,7 @@ export class Batcher2D implements IBatcher {
             this._middlewareIndexCount = indexCount;
         }
 
+        if (this._renderTrace) this._recordTraceSubmission(comp, comp.renderData, tex, null, null, null, 'middleware');
         this._currIsMiddleware = true;
     }
 
@@ -622,6 +743,7 @@ export class Batcher2D implements IBatcher {
             model.updateUBOs(stamp);
         }
 
+        if (this._renderTrace) this._recordTraceSubmission(comp, comp.renderData, null, null, null, null, 'model');
         for (let i = 0; i < model!.subModels.length; i++) {
             const curDrawBatch = this._drawBatchPool.alloc();
             const subModel = model!.subModels[i];
@@ -636,6 +758,7 @@ export class Batcher2D implements IBatcher {
             curDrawBatch.model!.visFlags = curDrawBatch.visFlags;
             curDrawBatch.descriptorSet = subModel.descriptorSet;
             this._batches.push(curDrawBatch);
+            if (this._renderTrace) this._recordTraceBatch(curDrawBatch, null, 'model');
         }
     }
 
@@ -665,6 +788,10 @@ export class Batcher2D implements IBatcher {
      */
     public commitStaticBatch (comp: UIStaticBatch): void {
         this._batches.concat(comp.drawBatchList);
+        if (this._renderTrace) {
+            this._recordTraceSubmission(comp, comp.renderData, null, null, null, null, 'cached-static-batch');
+            for (const batch of comp.drawBatchList) this._recordTraceBatch(batch, null, 'cached-static-batch');
+        }
         this.finishMergeBatches();
     }
 
@@ -685,6 +812,7 @@ export class Batcher2D implements IBatcher {
             return;
         }
         let ia: InputAssembler | undefined;
+        let traceBuffer: MeshBuffer | null = null;
         const rd = this._currRenderData as MeshRenderData;
         const accessor = this._staticVBBuffer;
         // Previous batch using mesh buffer
@@ -700,6 +828,7 @@ export class Batcher2D implements IBatcher {
             if (!buf) {
                 return;
             }
+            if (this._renderTrace) traceBuffer = buf;
             const indexCount = buf.indexOffset - this._indexStart;
             if (indexCount <= 0) return;
             assertIsTrue(this._indexStart < buf.indexOffset);
@@ -740,6 +869,7 @@ export class Batcher2D implements IBatcher {
         curDrawBatch.fillPasses(mat, depthStencil, dssHash, null);
 
         this._batches.push(curDrawBatch);
+        if (this._renderTrace) this._recordTraceBatch(curDrawBatch, traceBuffer, rd?._isMeshBuffer ? 'mesh-render-data' : 'static-vb');
     }
 
     private mergeBatchesForMiddleware (renderComp: UIRenderer): void {
@@ -767,6 +897,7 @@ export class Batcher2D implements IBatcher {
         curDrawBatch.samplerHash = this._currSamplerHash;
         curDrawBatch.fillPasses(this._currMaterial || null, depthStencil, dssHash, null);
         this._batches.push(curDrawBatch);
+        if (this._renderTrace) this._recordTraceBatch(curDrawBatch, null, 'middleware');
 
         this._currIsMiddleware = false;
         this._middlewareBuffer = null;
@@ -1069,6 +1200,7 @@ export class Batcher2D implements IBatcher {
             curDrawBatch.model.visFlags = curDrawBatch.visFlags;
             curDrawBatch.descriptorSet = subModel.descriptorSet;
             this._batches.push(curDrawBatch);
+            if (this._renderTrace) this._recordTraceBatch(curDrawBatch, null, 'mask-clear');
         }
         stencilManager.enableMask();
     }
