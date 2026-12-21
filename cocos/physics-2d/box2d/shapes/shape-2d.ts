@@ -61,6 +61,11 @@ export class b2Shape2D implements IBaseShape {
         return this._shapes;
     }
 
+    get isGroundCollider (): boolean {
+        // Adding a body after the collider can leave the cached listener owner null.
+        return !this.collider.body && this._body === (PhysicsSystem2D.instance.physicsWorld as b2PhysicsWorld).groundBodyImpl;
+    }
+
     get collider (): Collider2D {
         return this._collider!;
     }

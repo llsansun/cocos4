@@ -78,6 +78,9 @@ export class PhysicsContact implements IPhysics2DContact {
     disabled = false;
     disabledOnce = false;
 
+    private _groundA = false;
+    private _groundB = false;
+
     private _impulse: b2jsb.ContactImpulse = null!;
     private _inverted = false;
     private _b2contact: b2ContactExtends = null!;
@@ -92,6 +95,9 @@ export class PhysicsContact implements IPhysics2DContact {
         this.colliderB = (b2contact.GetFixtureB().m_userData as b2Shape2D).collider;
         this.disabled = false;
         this.disabledOnce = false;
+        // Keep the original fixture ownership through END_CONTACT, even if the shape is rebuilt.
+        this._groundA = (this.colliderA.impl as b2Shape2D).isGroundCollider;
+        this._groundB = (this.colliderB.impl as b2Shape2D).isGroundCollider;
         this._impulse = null!;
         this._inverted = false;
     }
@@ -104,6 +110,8 @@ export class PhysicsContact implements IPhysics2DContact {
         this.colliderA = null;
         this.colliderB = null;
         this.disabled = false;
+        this._groundA = false;
+        this._groundB = false;
         this._impulse = null!;
 
         this._b2contact = null!;
@@ -199,15 +207,14 @@ export class PhysicsContact implements IPhysics2DContact {
         const hasListenerA = colliderA?.body?.enabledContactListener;
         const hasListenerB = colliderB?.body?.enabledContactListener;
 
-        if (hasListenerA) {
-            colliderA.emit(contactType, colliderA, colliderB, this);
-        }
-
-        if (hasListenerB) {
-            colliderB.emit(contactType, colliderB, colliderA, this);
-        }
-
+        // A ground collider shares an already reported contact without enabling reporting itself.
         if (hasListenerA || hasListenerB) {
+            if (colliderA && (hasListenerA || this._groundA)) {
+                colliderA.emit(contactType, colliderA, colliderB, this);
+            }
+            if (colliderB && (hasListenerB || this._groundB)) {
+                colliderB.emit(contactType, colliderB, colliderA, this);
+            }
             PhysicsSystem2D.instance.emit(contactType, colliderA, colliderB, this);
         }
 
