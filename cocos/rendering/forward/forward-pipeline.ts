@@ -35,6 +35,7 @@ import { Camera } from '../../render-scene/scene';
 import { errorID, log } from '../../core/platform/debug';
 import { PipelineSceneData } from '../pipeline-scene-data';
 import { ReflectionProbeFlow } from '../reflection-probe/reflection-probe-flow';
+import { GaussianSplatStage } from '../gaussian-splatting/gaussian-splat-stage';
 
 const PIPELINE_TYPE = 0;
 
@@ -79,6 +80,10 @@ export class ForwardPipeline extends RenderPipeline {
 
             const forwardFlow = new ForwardFlow();
             forwardFlow.initialize(ForwardFlow.initInfo);
+            // gaussian splat stage: draws splat sets on top of the scene color, before post-processing and UI
+            const splatStage = new GaussianSplatStage();
+            splatStage.initialize(GaussianSplatStage.initInfo);
+            forwardFlow.stages.push(splatStage);
             this._flows.push(forwardFlow);
         }
 

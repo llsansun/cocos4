@@ -36,3 +36,17 @@ export { PipelineStateManager } from './pipeline-state-manager';
 
 export { PipelineEventProcessor, PipelineEventType } from './pipeline-event';
 export { DebugView } from './debug-view';
+
+export {
+    GaussianSplatData,
+    GaussianSplatStage,
+    GaussianSplatRenderer,
+    GaussianSplatComponent,
+    GaussianSplatResources,
+    GaussianSplatSorter,
+    SplatRenderingMode,
+    SplatSortMode,
+    parseGaussianSplatPly,
+    createProceduralGaussianSplats,
+} from './gaussian-splatting';
+export type { GaussianSplat, ProceduralSplatOptions } from './gaussian-splatting';
