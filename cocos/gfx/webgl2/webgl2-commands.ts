@@ -1443,6 +1443,21 @@ export function WebGL2CmdFuncDestroyFramebuffer (device: WebGL2Device, gpuFrameb
     }
 }
 
+/**
+ * GLSL ES 3.00 does not support Vulkan-style descriptor set qualifiers (`set = N`) in layout().
+ * Shader sources shared with the WebGPU/native backends (e.g. effect glsl3 or hand written shaders)
+ * may still carry `layout(set = N, binding = M)`; strip the set part (the binding is irrelevant
+ * on WebGL2 where bindings are resolved by uniform name) so the source compiles.
+ */
+function stripDescriptorSetQualifiers (source: string): string {
+    if (source.indexOf('set =') === -1 && source.indexOf('set=') === -1) {
+        return source;
+    }
+    return source.replace(/(layout\s*\(\s*)set\s*=\s*\d+\s*(?:,\s*)?(binding\s*=\s*\d+)?(\s*\))/g, (m, head, binding, tail) => {
+        return binding ? `${head}${binding}${tail}` : `${head}${tail}`;
+    });
+}
+
 export function WebGL2CmdFuncCreateShader (device: WebGL2Device, gpuShader: IWebGL2GPUShader): void {
     const { gl } = device;
     const cache = device.getStateCache();
@@ -1475,7 +1490,7 @@ export function WebGL2CmdFuncCreateShader (device: WebGL2Device, gpuShader: IWeb
         const glShader = gl.createShader(glShaderType);
         if (glShader) {
             gpuStage.glShader = glShader;
-            gl.shaderSource(gpuStage.glShader, `#version 300 es\n${gpuStage.source}`);
+            gl.shaderSource(gpuStage.glShader, `#version 300 es\n${stripDescriptorSetQualifiers(gpuStage.source)}`);
             gl.compileShader(gpuStage.glShader);
 
             if (!gl.getShaderParameter(gpuStage.glShader, WebGLConstants.COMPILE_STATUS)) {

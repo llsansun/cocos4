@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Cocos4 · 3D Gaussian Splatting Demo</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+    <main>
+        <header>
+            <div>
+                <h1>3D Gaussian Splatting</h1>
+                <p>Cocos4 引擎分支 <code>feature/3d-gaussian-splatting</code> · EWA 投影 + 实例化四边形 + 深度排序</p>
+            </div>
+            <span id="stats" class="stats">—</span>
+        </header>
+
+        <div class="layout">
+            <section class="viewport" aria-label="3D 场景">
+                <div id="GameDiv">
+                    <div id="Cocos3dGameContainer">
+                        <canvas id="GameCanvas" aria-label="3D 场景，拖动调整视角" tabindex="0"></canvas>
+                    </div>
+                </div>
+                <p id="status" role="status">正在启动…</p>
+            </section>
+
+            <aside aria-label="控制面板">
+                <fieldset>
+                    <legend>渲染</legend>
+                    <label>低通滤波 (filterScale)
+                        <input id="filter-scale" type="range" min="0.05" max="1.5" value="0.3" step="0.05">
+                        <output id="filter-scale-value">0.30</output>
+                    </label>
+                    <label>最大半径 (maxSigma, px)
+                        <input id="max-sigma" type="range" min="16" max="512" value="256" step="8">
+                        <output id="max-sigma-value">256.00</output>
+                    </label>
+                    <label>不透明度倍率 (opacityScale)
+                        <input id="opacity" type="range" min="0" max="2" value="1" step="0.05">
+                        <output id="opacity-value">1.00</output>
+                    </label>
+                    <label class="check"><input id="sort-every-frame" type="checkbox" checked> 每帧深度排序</label>
+                </fieldset>
+
+                <fieldset>
+                    <legend>场景</legend>
+                    <label class="check"><input id="auto-rotate" type="checkbox" checked> 自动旋转</label>
+                    <button id="reset-view" type="button">重置视角</button>
+                </fieldset>
+
+                <fieldset>
+                    <legend>操作</legend>
+                    <ul>
+                        <li>左键拖动：环绕相机</li>
+                        <li>滚轮：缩放距离</li>
+                    </ul>
+                </fieldset>
+            </aside>
+        </div>
+    </main>
+
+    <script type="module" src="./main.mjs"></script>
+</body>
+</html>

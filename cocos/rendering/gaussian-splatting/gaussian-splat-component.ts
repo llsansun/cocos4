@@ -88,6 +88,33 @@ export class GaussianSplatComponent extends Component {
         return this._data;
     }
 
+    /** @en Number of splats currently loaded. */
+    public get splatCount (): number {
+        return this._data ? this._data.count : 0;
+    }
+
+    /** @en The GPU renderer bound to this component's splat set, or null before it is attached. */
+    public getRenderer (): GaussianSplatRenderer | null {
+        return this._renderer;
+    }
+
+    /**
+     * @en Set the splat data directly (bypassing the plyUrl XHR loader).
+     * @zh 直接设置高斯数据（跳过 plyUrl 的网络加载）。
+     */
+    public setData (data: GaussianSplatData | null): void {
+        this._data = data;
+        this._attach();
+    }
+
+    /** @en Whether the component should fall back to procedural data when no plyUrl is set. */
+    public get useProceduralFallback (): boolean {
+        return this._useProceduralFallback;
+    }
+    public set useProceduralFallback (value: boolean) {
+        this._useProceduralFallback = value;
+    }
+
     public onLoad (): void {
         this._ensureData();
     }
@@ -154,12 +181,19 @@ export class GaussianSplatComponent extends Component {
     }
 
     private _getStage (): GaussianSplatStage | null {
-        const root = cclegacy.director?.root as unknown as { pipeline?: { forwardFlow?: { stages?: GaussianSplatStage[] } } } | null;
-        const stages = root?.pipeline?.forwardFlow?.stages;
-        if (!stages) return null;
-        for (let i = 0; i < stages.length; i++) {
-            if (stages[i] instanceof GaussianSplatStage) {
-                return stages[i];
+        // ForwardPipeline exposes flows through `pipeline.flows`; each flow owns its stages.
+        const root = cclegacy.director?.root as unknown as {
+            pipeline?: { flows?: Array<{ stages?: GaussianSplatStage[] }> };
+        } | null;
+        const flows = root?.pipeline?.flows;
+        if (!flows) return null;
+        for (let i = 0; i < flows.length; i++) {
+            const stages = flows[i].stages;
+            if (!stages) continue;
+            for (let j = 0; j < stages.length; j++) {
+                if (stages[j] instanceof GaussianSplatStage) {
+                    return stages[j];
+                }
             }
         }
         return null;
@@ -179,21 +213,14 @@ export class GaussianSplatComponent extends Component {
     }
 
     private _updateWorldMatrix (): void {
-        // Mat4 stores its 16 elements as named fields (row-major m00..m33); the renderer expects a
-        // column-major Float32Array (same memory layout as GLSL mat4), so transpose on the fly.
+        // Mat4 fields are named in column-major order: m00..m03 = column 0 (index 0..3), m04..m07 =
+        // column 1, ... which is exactly the GLSL mat4 memory layout. Copy them straight through.
         const world = this.node.worldMatrix;
-        const src = [
-            world.m00, world.m01, world.m02, world.m03,
-            world.m04, world.m05, world.m06, world.m07,
-            world.m08, world.m09, world.m10, world.m11,
-            world.m12, world.m13, world.m14, world.m15,
-        ];
         const w = this._worldMatrix;
-        for (let c = 0; c < 4; c++) {
-            for (let r = 0; r < 4; r++) {
-                w[c * 4 + r] = src[r * 4 + c];
-            }
-        }
+        w[0] = world.m00; w[1] = world.m01; w[2] = world.m02; w[3] = world.m03;
+        w[4] = world.m04; w[5] = world.m05; w[6] = world.m06; w[7] = world.m07;
+        w[8] = world.m08; w[9] = world.m09; w[10] = world.m10; w[11] = world.m11;
+        w[12] = world.m12; w[13] = world.m13; w[14] = world.m14; w[15] = world.m15;
     }
 
     protected update (dt: number): void {

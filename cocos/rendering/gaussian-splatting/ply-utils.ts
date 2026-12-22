@@ -142,19 +142,19 @@ export function parseGaussianSplatPly (buffer: ArrayBuffer): GaussianSplatData |
     const view = new DataView(buffer);
     const base = fmt.dataStart;
 
-    for (let i = 0; i < fmt.vertexCount; i++) {
+    // NOTE: the per-vertex body is a standalone function rather than an inline loop with closures.
+    // Some build pipelines (Babel _loop transform) fail to declare the loop index when a for-loop body
+    // captures loop-local closures, which produced an undefined variable at runtime.
+    const parseVertex = (i: number): void => {
         const row = base + i * fmt.stride;
         const value = (name: string, fallback = 0): number => {
             const p = propMap[name];
             return p ? _readScalar(view, row + p.offset, p.type) : fallback;
         };
 
-        const px = value('x');
-        const py = value('y');
-        const pz = value('z');
-        data.positions[i * 3] = px;
-        data.positions[i * 3 + 1] = py;
-        data.positions[i * 3 + 2] = pz;
+        data.positions[i * 3] = value('x');
+        data.positions[i * 3 + 1] = value('y');
+        data.positions[i * 3 + 2] = value('z');
 
         if (isSplatPly) {
             // color: SH DC term (f_dc_0..2) -> linear rgb
@@ -166,11 +166,9 @@ export function parseGaussianSplatPly (buffer: ArrayBuffer): GaussianSplatData |
             data.colors[i * 3 + 2] = Math.max(0, Math.min(1, SH_C0 * f2 + 0.5));
 
             // opacity: sigmoid(logit)
-            const logit = value('opacity');
-            data.opacities[i] = 1.0 / (1.0 + Math.exp(-logit));
+            data.opacities[i] = 1.0 / (1.0 + Math.exp(-value('opacity')));
 
-            // covariance from scale + rotation quaternion:
-            // M = R * S, Sigma = M * M^T, stored as upper triangle
+            // covariance from scale + rotation quaternion: M = R * S, Sigma = M * M^T
             const sx = Math.exp(value('scale_0'));
             const sy = Math.exp(value('scale_1'));
             const sz = Math.exp(value('scale_2'));
@@ -180,7 +178,6 @@ export function parseGaussianSplatPly (buffer: ArrayBuffer): GaussianSplatData |
             let qz = value('rot_3', 0);
             const qn = Math.hypot(qw, qx, qy, qz) || 1;
             qw /= qn; qx /= qn; qy /= qn; qz /= qn;
-            // rotation matrix columns (linearMap = R * S)
             const r00 = 1 - 2 * (qy * qy + qz * qz);
             const r10 = 2 * (qx * qy + qw * qz);
             const r20 = 2 * (qx * qz - qw * qy);
@@ -215,6 +212,9 @@ export function parseGaussianSplatPly (buffer: ArrayBuffer): GaussianSplatData |
             data.covariances[c + 4] = 0;
             data.covariances[c + 5] = s * s;
         }
+    };
+    for (let i = 0; i < fmt.vertexCount; i++) {
+        parseVertex(i);
     }
 
     return data;

@@ -31,7 +31,7 @@ import {
     Type, UniformBlock, Uniform, UniformSamplerTexture, ViewDimension,
 } from '../../gfx';
 import { CommandBuffer } from '../../gfx';
-import { SetIndex } from '../define';
+import { SetIndex, UBOGlobal, UBOCamera } from '../define';
 import { GaussianSplatData } from './types';
 import { GaussianSplatResources } from './gaussian-splat-resources';
 import { GAUSSIAN_SPLAT_FS, GAUSSIAN_SPLAT_VS } from './gaussian-splat-shaders';
@@ -303,6 +303,9 @@ export class GaussianSplatRenderer {
                 new Attribute('a_texcoord', Format.RG32F),
             ],
             [
+                // global UBOs declared in set 0 (provided by the active pipeline)
+                UBOGlobal.LAYOUT,
+                UBOCamera.LAYOUT,
                 new UniformBlock(2, 0, 'SplatUBO', [
                     new Uniform('gs_modelWorld', Type.MAT4, 1),
                     new Uniform('gs_params', Type.FLOAT4, 1),

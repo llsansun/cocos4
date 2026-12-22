@@ -40,8 +40,7 @@
  */
 
 /** Fragment shader: evaluates the gaussian falloff and premultiplies color by alpha. */
-export const GAUSSIAN_SPLAT_FS = `#version 300 es
-precision highp float;
+export const GAUSSIAN_SPLAT_FS = `precision highp float;
 precision highp int;
 
 in vec4 v_color;
@@ -69,7 +68,7 @@ export const GAUSSIAN_SPLAT_VS_GLOBALS = `
 precision highp float;
 precision highp int;
 
-layout(std140, set = 0, binding = 0) uniform CCGlobal {
+layout(std140) uniform CCGlobal {
     highp vec4 cc_time;
     mediump vec4 cc_screenSize; // xy: screen size in pixels, zw: inverse screen size
     mediump vec4 cc_nativeSize;
@@ -77,7 +76,7 @@ layout(std140, set = 0, binding = 0) uniform CCGlobal {
     mediump vec4 cc_debug_view_mode;
 };
 
-layout(std140, set = 0, binding = 1) uniform CCCamera {
+layout(std140) uniform CCCamera {
     highp mat4 cc_matView;
     highp mat4 cc_matViewInv;
     highp mat4 cc_matProj;
@@ -99,20 +98,19 @@ layout(std140, set = 0, binding = 1) uniform CCCamera {
     mediump vec4 cc_viewPort;
 };
 
-layout(std140, set = 2, binding = 0) uniform SplatUBO {
+layout(std140) uniform SplatUBO {
     mat4 gs_modelWorld; // object to world transform (also used to place the splat set)
     vec4 gs_params;     // x: filter scale, y: max sigma (px), z: opacity scale, w: unused
 };
 `;
 
 /** Vertex shader: EWA covariance projection and instanced quad expansion. */
-export const GAUSSIAN_SPLAT_VS = `#version 300 es
-${GAUSSIAN_SPLAT_VS_GLOBALS}
+export const GAUSSIAN_SPLAT_VS = `${GAUSSIAN_SPLAT_VS_GLOBALS}
 
-layout(set = 1, binding = 0) uniform highp sampler2D gs_positionsTexture;
-layout(set = 1, binding = 1) uniform highp sampler2D gs_covariancesTexture;
-layout(set = 1, binding = 2) uniform highp sampler2D gs_colorsTexture;
-layout(set = 1, binding = 3) uniform highp sampler2D gs_orderTexture;
+uniform highp sampler2D gs_positionsTexture;
+uniform highp sampler2D gs_covariancesTexture;
+uniform highp sampler2D gs_colorsTexture;
+uniform highp sampler2D gs_orderTexture;
 
 layout(location = 0) in vec3 a_position; // quad corner (-1..1, z = 0)
 layout(location = 1) in vec2 a_local;    // quad local coordinate (-1..1)
@@ -179,7 +177,7 @@ void main () {
         0.0, fy / viewPos.z, tY,
         0.0, 0.0, 0.0
     );
-    mat3 viewCov = mat3(cc_matView) * worldCov * mat3(cc_matViewInv);
+    mat3 viewCov = mat3(cc_matView) * worldCov * transpose(mat3(cc_matView));
     mat3 cov2D = jacobian * viewCov * transpose(jacobian);
 
     // covariance is in ndc^2 units: convert to pixel^2 by multiplying with (screenSize/2)^2
@@ -221,7 +219,7 @@ void main () {
     }
     fade *= clamp(-viewPos.z / 0.2, 0.0, 1.0);
 
-    v_color = color;
+    v_color = vec4(color, 1.0);
     v_alpha = clamp(pos.w * gs_params.z, 0.0, 1.0);
     v_local = a_local;
     v_fade = fade;
