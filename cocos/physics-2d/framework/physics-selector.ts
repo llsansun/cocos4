@@ -330,10 +330,10 @@ function initJointProxy (): void {
     if (CREATE_JOINT_PROXY.INITED) return;
     CREATE_JOINT_PROXY.INITED = true;
 
-    const PHYSICS_2D_BUILTIN = selector.id === 'builtin';
+    // The factories are cached across scenes, but the selected backend may change.
 
     CREATE_JOINT_PROXY[EJoint2DType.SPRING] = function createSpringJoint (): ISpringJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.SpringJoint)) { return ENTIRE_JOINT; }
@@ -342,7 +342,7 @@ function initJointProxy (): void {
     };
 
     CREATE_JOINT_PROXY[EJoint2DType.DISTANCE] = function createDistanceJoint (): IDistanceJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.DistanceJoint)) { return ENTIRE_JOINT; }
@@ -351,7 +351,7 @@ function initJointProxy (): void {
     };
 
     CREATE_JOINT_PROXY[EJoint2DType.FIXED] = function createFixedJoint (): IFixedJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.FixedJoint)) { return ENTIRE_JOINT; }
@@ -360,7 +360,7 @@ function initJointProxy (): void {
     };
 
     CREATE_JOINT_PROXY[EJoint2DType.MOUSE] = function createMouseJoint (): IMouseJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.MouseJoint)) { return ENTIRE_JOINT; }
@@ -369,7 +369,7 @@ function initJointProxy (): void {
     };
 
     CREATE_JOINT_PROXY[EJoint2DType.RELATIVE] = function createRelativeJoint (): IRelativeJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.RelativeJoint)) { return ENTIRE_JOINT; }
@@ -378,7 +378,7 @@ function initJointProxy (): void {
     };
 
     CREATE_JOINT_PROXY[EJoint2DType.SLIDER] = function createSliderJoint (): ISliderJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.SliderJoint)) { return ENTIRE_JOINT; }
@@ -387,7 +387,7 @@ function initJointProxy (): void {
     };
 
     CREATE_JOINT_PROXY[EJoint2DType.WHEEL] = function createWheelJoint (): IWheelJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.WheelJoint)) { return ENTIRE_JOINT; }
@@ -396,7 +396,7 @@ function initJointProxy (): void {
     };
 
     CREATE_JOINT_PROXY[EJoint2DType.HINGE] = function createHingeJoint (): IHingeJoint {
-        if (PHYSICS_2D_BUILTIN) {
+        if (selector.id === 'builtin') {
             return ENTIRE_JOINT;
         } else {
             if (DEBUG && checkPhysicsModule(selector.wrapper.HingeJoint)) { return ENTIRE_JOINT; }
