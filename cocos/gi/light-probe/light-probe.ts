@@ -33,6 +33,7 @@ import type { RuntimeProbeVisibility, RuntimeProbeWeights } from '../visibility/
 import type { BakedReceiverVisibility, ReceiverVisibilityShape } from '../cache/receiver/receiver-visibility-cache';
 import type { LocalReceiverLighting, ProbeLocalReceivers } from './receivers/local-receivers';
 import type { NeuralPointShadow } from './runtime/point-shadow';
+import type { RuntimeProbeGPUCoefficients } from './runtime/gpu-coefficients';
 
 const _v1 = new Vec3(0.0, 0.0, 0.0);
 const _v2 = new Vec3(0.0, 0.0, 0.0);
@@ -62,6 +63,7 @@ export class LightProbesData {
     public useSharedReceiverSH = false;
 
     private _runtimeCoefficients: Vec3[][] | null = null;
+    private _runtimeGPUCoefficients: RuntimeProbeGPUCoefficients | null = null;
     private _runtimeVisibility: RuntimeProbeVisibility | null = null;
     private _runtimeMovableVisibility: RuntimeProbeVisibility | null = null;
     private _runtimeLocalReceivers: ProbeLocalReceivers | null = null;
@@ -87,7 +89,18 @@ export class LightProbesData {
 
     /** @engineInternal Whether a runtime coefficient set is ready to sample. */
     public get hasRuntimeCoefficients (): boolean {
-        return this._runtimeCoefficients !== null;
+        return this._runtimeCoefficients !== null || this._runtimeGPUCoefficients !== null;
+    }
+
+    /** @engineInternal Renderer-owned storage for an experimental resident GPU field. */
+    public get runtimeGPUCoefficients (): RuntimeProbeGPUCoefficients | null {
+        return this._runtimeGPUCoefficients;
+    }
+
+    public setRuntimeGPUCoefficients (value: RuntimeProbeGPUCoefficients | null): void {
+        if (value === this._runtimeGPUCoefficients) return;
+        this._runtimeGPUCoefficients = value;
+        ++this._revision;
     }
 
     /** @engineInternal Whether the runtime probe field supplies receiver visibility. */
@@ -298,6 +311,7 @@ export class LightProbesData {
         this._probes.length = 0;
         this._tetrahedrons.length = 0;
         this._runtimeCoefficients = null;
+        this._runtimeGPUCoefficients = null;
         this.setRuntimeVisibility(null);
         this.setRuntimeMovableVisibility(null);
         ++this._revision;
@@ -305,6 +319,7 @@ export class LightProbesData {
 
     public updateProbes (points: Vec3[]): void {
         this._runtimeCoefficients = null;
+        this._runtimeGPUCoefficients = null;
         this.setRuntimeVisibility(null);
         this.setRuntimeMovableVisibility(null);
         ++this._revision;
@@ -451,7 +466,7 @@ export class LightProbesData {
         return true;
     }
 
-    /** @engineInternal Reusable tetrahedron weights for unfiltered surface samples. */
+    /** @engineInternal The same tetrahedron sample used for CPU interpolation, for a resident GPU field. */
     public getRuntimeInterpolationSample (tetIndex: number, weights: Readonly<Vec4>): RuntimeProbeWeights | null {
         const tetrahedron = this._tetrahedrons[tetIndex];
         if (!tetrahedron) return null;

@@ -35,13 +35,15 @@ import { captureNeuralScene } from './neural-scene';
 import { createRuntimeProbeData } from './runtime-probe-field';
 import { prepareReceiverVisibility } from './receivers/receiver-visibility';
 import { copyProbeSceneSnapshot, ProbeGeometryGuideClient } from './solvers/geometry-guide-client';
-import type { ProbeGeometryBackendPreference, ProbeGeometryPose, ProbeGeometryStatistics } from './solvers/geometry-guide-client';
+import type { ProbeGeometryPose, ProbeGeometryStatistics } from './solvers/geometry-guide-client';
+import type { ProbeGeometryBackendName, ProbeGeometryResidentResult } from './solvers/geometry-gpu-contract';
 import { equalPoses, equalValues, lightKind, ProbeLightBatch, ProbeLightSources, sampleLight } from './runtime/light-sources';
 import type { NeuralProbeVolume } from './neural-probe-volume';
 import type { ProbeLight } from './runtime/light-sources';
 import { accumulateProbeLighting, nominalProbeSpacing, ProbeLocalReceivers } from './receivers/local-receivers';
 import { ProbeBounceBlend, ProbeBounceStage } from './runtime/probe-bounce-stage';
 import { openProbeWorker, supportsGeometryProbeWorker, usesPackagedGeometryWorker } from './runtime/probe-worker';
+import { RuntimeProbeGPUCoefficients } from './runtime/gpu-coefficients';
 import type { ProbePlacement, ProbePoint, ProbeSceneSnapshot } from './runtime/types';
 
 export interface GeometryProbeInputs {
@@ -56,8 +58,7 @@ export interface GeometryProbeInputs {
 
 export interface GeometryProbeRuntimeState {
     phase: 'idle' | 'capture' | 'prepare' | 'ready' | 'fallback';
-    /** Older diagnostics compare both backend names. This build reports only the Worker. */
-    backend?: ProbeGeometryBackendPreference;
+    backend?: ProbeGeometryBackendName;
     backendReason?: string;
     captureMs?: number;
     preparationMs?: number;
@@ -67,15 +68,20 @@ export interface GeometryProbeRuntimeState {
     totalMs?: number;
     lightCount?: number;
     statistics?: ProbeGeometryStatistics;
-    /** @deprecated Retained for older diagnostics. The Worker publishes revisions through runtimeProbeData. */
-    resident?: { readonly submissions: number };
+    resident?: GeometryProbeResidentStatistics;
     reason?: string;
 }
+
+type GeometryProbeResidentStatistics = RuntimeProbeGPUCoefficients['statistics'] & {
+    submitted: number;
+    lastSubmitMs: number;
+};
 
 interface LightSample {
     pose: ProbeGeometryPose;
     tint: ProbePoint;
     result?: { pose: ProbeGeometryPose; values: Float32Array; partial?: boolean };
+    residentPose?: ProbeGeometryPose;
     bounce?: DeferredBounce;
     blend?: ProbeBounceBlend;
 }
@@ -118,6 +124,13 @@ interface GeometryField extends GeometryLayout {
     cancelBounceWait?: () => void;
     pendingFirstBounce?: DeferredBounce;
     lastScheduledLight?: ProbeLight;
+    resident?: {
+        publisher: RuntimeProbeGPUCoefficients;
+        source: ProbeGeometryResidentResult;
+        lights: readonly ProbeLight[];
+        submitted: number;
+        lastSubmitMs: number;
+    };
 }
 
 const batchSize = 12;
@@ -136,7 +149,17 @@ export class GeometryProbeController implements ProbeSolver {
     constructor (private readonly volume: GeometryProbeVolume, private readonly onUpdated?: () => void) {}
 
     public get state (): Readonly<GeometryProbeRuntimeState> {
-        return this._state;
+        const resident = this.getResidentStatistics();
+        return resident ? { ...this._state, resident } : this._state;
+    }
+
+    private getResidentStatistics (): GeometryProbeResidentStatistics | undefined {
+        const resident = this.active?.resident;
+        return resident && {
+            ...resident.publisher.statistics,
+            submitted: resident.submitted,
+            lastSubmitMs: resident.lastSubmitMs,
+        };
     }
 
     public getComputedLayout (): Vec3[] {
@@ -279,7 +302,7 @@ export class GeometryProbeController implements ProbeSolver {
             this.syncLights(next);
             const evaluationMs = await this.evaluate(next, current);
             if (!current()) return null;
-            this.preparePlanes(next);
+            if (client.backend === 'worker') this.preparePlanes(next);
             this.publish(next);
             this.volume.setGeometryField(data, input.bounds);
             if (this.active) this.releaseField(this.active);
@@ -356,7 +379,9 @@ export class GeometryProbeController implements ProbeSolver {
         this.evaluate(field, current).then((milliseconds) => {
             if (!current() || milliseconds === undefined) return;
             if (this._state.phase === 'ready') {
-                this._state = { ...this._state, evaluationMs: milliseconds, lightCount: field.lights.size };
+                const backend = field.client.backend;
+                const backendReason = field.client.backendReason;
+                this._state = { ...this._state, evaluationMs: milliseconds, lightCount: field.lights.size, backend, backendReason };
             }
             this.publish(field);
         }).catch((error: unknown) => {
@@ -404,6 +429,7 @@ export class GeometryProbeController implements ProbeSolver {
         field.planes?.dispose();
         field.data.setRuntimePlanarReceivers(null);
         field.data.setRuntimeCoarsePlaneReceivers(null);
+        this.releaseResident(field);
         field.client.destroy();
     }
 
@@ -426,7 +452,17 @@ export class GeometryProbeController implements ProbeSolver {
         data.setRuntimeCoarsePlaneReceivers(field.planes);
     }
 
+    private releaseResident (field: GeometryField): void {
+        const resident = field.resident;
+        if (!resident) return;
+        field.data.setRuntimeGPUCoefficients(null);
+        resident.publisher.destroy();
+        resident.source.release();
+        field.resident = undefined;
+    }
+
     private syncLights (field: GeometryField): boolean {
+        const useResident = field.client.backend === 'webgpu-resident';
         let changedPose = false;
         const obsolete = new Set(field.lights.keys());
         const scene = this.volume.node.scene;
@@ -444,7 +480,8 @@ export class GeometryProbeController implements ProbeSolver {
                 changedPose = true;
             } else {
                 if (!equalPoses(existing.pose, pose)) existing.pose = pose;
-                if (!existing.result || existing.result.partial || !equalPoses(existing.result.pose, pose)) changedPose = true;
+                const applied = useResident ? existing.residentPose : existing.result?.pose;
+                if (!applied || !equalPoses(applied, pose) || (!useResident && existing.result?.partial)) changedPose = true;
                 if (!equalValues(existing.tint, sampled.tint)) {
                     existing.tint = sampled.tint;
                     field.dirty = true;
@@ -455,6 +492,7 @@ export class GeometryProbeController implements ProbeSolver {
             this.stopBounce(field, field.lights.get(light)!);
             field.lights.delete(light);
             field.dirty = true;
+            if (useResident) changedPose = true;
         }
         if (this.active === field && this._state.phase === 'ready' && this._state.lightCount !== field.lights.size) {
             this._state = { ...this._state, lightCount: field.lights.size };
@@ -464,7 +502,7 @@ export class GeometryProbeController implements ProbeSolver {
 
     private usesDeferredBounces (field: GeometryField): boolean {
         return (usesPackagedGeometryWorker ? field.client.supportsDeferredBounces : PREVIEW && !MINIGAME)
-            && this.volume.experimentalProgressiveBounces;
+            && this.volume.experimentalProgressiveBounces && field.client.backend === 'worker';
     }
 
     private advanceBounces (field: GeometryField): void {
@@ -558,6 +596,9 @@ export class GeometryProbeController implements ProbeSolver {
         field.evaluating = true;
         const started = performance.now();
         try {
+            if (field.client.backend === 'webgpu-resident' && await this.evaluateResident(field, current, started)) {
+                return performance.now() - started;
+            }
             if (!current()) return undefined;
             const pending = Array.from(field.lights.entries()).filter(([, { result, pose }]) => (
                 !result || result.partial || !equalPoses(result.pose, pose)
@@ -630,16 +671,86 @@ export class GeometryProbeController implements ProbeSolver {
         });
     }
 
+    private async evaluateResident (field: GeometryField, current: () => boolean, started: number): Promise<boolean> {
+        const batch = Array.from(field.lights.entries());
+        if (!batch.length) return true;
+        const poses = batch.map(([, sample]) => sample.pose);
+        const source = await field.client.evaluateResident(poses);
+        const submissionMs = performance.now() - started;
+        if (!source) return false;
+        let newPublisher: RuntimeProbeGPUCoefficients | undefined;
+        try {
+            if (!current()) return false;
+            const previous = field.resident;
+            if (!previous) {
+                newPublisher = await RuntimeProbeGPUCoefficients.create(source.device, source.probeCount, (error) => {
+                    if (this.active === field || current()) field.client.fallbackFromResident(error);
+                });
+            }
+            const publisher = previous?.publisher ?? newPublisher;
+            if (!publisher || !current() || field.client.backend !== 'webgpu-resident') return false;
+            this.syncLights(field);
+            // Do not reweight a stale resident batch after another lamp joined.
+            if (field.lightBatch.exposure && (field.lights.size !== batch.length
+                || batch.some(([light, sample]) => field.lights.get(light) !== sample))) return true;
+            for (const [index, [light, sample]] of batch.entries()) {
+                if (field.lights.get(light) === sample) sample.residentPose = poses[index];
+            }
+            const resident = {
+                publisher,
+                source,
+                lights: batch.map(([light]) => light),
+                submitted: (previous?.submitted ?? 0) + 1,
+                lastSubmitMs: submissionMs,
+            };
+            this.publishResident(field, resident);
+            field.resident = resident;
+            field.data.setRuntimeGPUCoefficients(field.lights.size ? publisher : null);
+            previous?.source.release();
+            field.dirty = false;
+            if (field === this.active) this.onUpdated?.();
+            return true;
+        } catch (error) {
+            field.client.fallbackFromResident(error);
+            return false;
+        } finally {
+            if (field.resident?.source !== source) {
+                newPublisher?.destroy();
+                source.release();
+            }
+        }
+    }
+
+    private publishResident (field: GeometryField, resident: NonNullable<GeometryField['resident']>): void {
+        const tints = new Float32Array(resident.lights.length * 4);
+        for (const [index, light] of resident.lights.entries()) {
+            const tint = field.lights.get(light)?.tint;
+            if (tint) tints.set(tint, index * 4);
+        }
+        resident.publisher.publish(resident.source.buffer, tints);
+    }
+
     private publish (field: GeometryField): void {
         if (!field.dirty) return;
         // Keep the last complete field until the new lamp's first bounce.
         // An explicitly empty light list still clears the field immediately.
         if (field.lightBatch.exposure && field.data.hasRuntimeCoefficients) {
+            const resident = field.client.backend === 'webgpu-resident';
             for (const sample of field.lights.values()) {
-                if (!sample.result) return;
+                if (resident ? !sample.residentPose : !sample.result) return;
             }
         }
         field.dirty = false;
+        if (field.resident && field.client.backend === 'webgpu-resident') {
+            try {
+                if (field.lights.size) this.publishResident(field, field.resident);
+                else field.data.setRuntimeGPUCoefficients(null);
+            } catch (error) {
+                field.client.fallbackFromResident(error);
+            }
+            if (field === this.active) this.onUpdated?.();
+            return;
+        }
         const { coefficients } = field;
         coefficients.fill(0);
         let hasResult = false;
@@ -655,6 +766,7 @@ export class GeometryProbeController implements ProbeSolver {
         field.planes?.setLights(Array.from(field.lights, ([light, sample]) => ({
             ...sample.pose, id: light.uuid, tint: sample.tint,
         })));
+        this.releaseResident(field);
         field.data.setRuntimeCoefficients(hasResult ? coefficients : null);
         if (field === this.active) this.onUpdated?.();
     }
