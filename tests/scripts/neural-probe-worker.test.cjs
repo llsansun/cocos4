@@ -80,6 +80,7 @@ test('paired patches sample both equal-area halves of a triangle, even after sin
 test('geometry guide keeps spot bounce through a doorway and darkens a sealed room', async () => {
     const { buildTriangleProxy } = await import(source + '../../geometry/triangle-proxy.mjs');
     const { createProbeGeometryGuide, createReceiverGeometryScene } = await import(source + '../../transport/geometry-guide.mjs');
+    const { constrainProbePrediction } = await import(source + '../solvers/hybrid-policy.mjs');
     function rooms(closed) {
         const fixture = roomWithDoor();
         const positions = Array.from(fixture.positions);
@@ -110,6 +111,8 @@ test('geometry guide keeps spot bounce through a doorway and darkens a sealed ro
     const openGuide = createProbeGeometryGuide(open, probes);
     assert.ok(openGuide.evaluate(lamp, 'spot', 15)[0] > 0);
     assert.ok(openGuide.evaluate(lamp, 'spot', 0.1).every(value => value === 0));
+    const unconstrained = new Float32Array(closedResult.length).fill(3);
+    assert.ok(constrainProbePrediction(unconstrained, closedResult).slice(0, 54).every(value => value === 0));
 
     const planarSites = [[2, 0.035, 1, 0, 1, 0], [0, 0.035, 1, 0, 1, 0], [0, 0.035, -1, 0, 1, 0]];
     const closedPlanar = createReceiverGeometryScene(rooms(true)).planarGuide;
@@ -253,6 +256,23 @@ test('spot aperture is applied once to probe and receiver paths, including a res
     assert.deepEqual(finishGeometryWork(guide.evaluateSteps(input, 'spot', 21, undefined, true, 48, aperture)), exact);
     const point = input.slice(0, 3);
     assert.deepEqual(guide.evaluate(point, 'omni', 21, undefined, aperture), guide.evaluate(point, 'omni', 21));
+});
+
+test('guide bounds predictions by geometry while preserving signed SH coefficients', async () => {
+    const { constrainProbePrediction } = await import(source + '../solvers/hybrid-policy.mjs');
+    const baseline = new Float32Array(27);
+    baseline[0] = 1;
+    baseline[3] = -0.1;
+    const prediction = new Float32Array(baseline);
+    prediction[0] = 10;
+    const constrained = constrainProbePrediction(prediction, baseline);
+    assert.ok(constrained[0] > 1 && constrained[0] <= 1.25);
+    assert.ok(constrained[3] < 0);
+    const half = constrainProbePrediction(prediction, baseline, undefined, 0.5);
+    assert.ok(Math.abs(half[0] - (constrained[0] + baseline[0]) / 2) < 1e-6);
+    assert.deepEqual(constrainProbePrediction(prediction, baseline, undefined, 0), baseline);
+    prediction[0] = NaN;
+    assert.deepEqual(constrainProbePrediction(prediction, baseline), baseline);
 });
 
 test('same snapshot and probe settings produce finite deterministic trained SH', async () => {
@@ -575,10 +595,6 @@ test('browser geometry Worker reuses the scene for a light range change', async 
     assert.equal(result.id, 2);
     assert.ok(result.values[0][0] > 0);
     assert.equal(transfers[0], result.values[0].buffer);
-    const baseline = result.values[0].slice();
-    const legacy = { ...pose, prediction: new Float32Array(baseline.length), confidence: 1 };
-    receive({ data: { id: 11, type: 'geometry-guide-evaluate', poses: [legacy] } });
-    assert.deepEqual(result.values[0], baseline, 'legacy predictions must not alter geometric lighting');
     receive({ data: { id: 3, type: 'geometry-guide-evaluate', poses: [{ ...pose, range: 0.2 }] } });
     assert.equal(result.id, 3);
     assert.ok(result.values[0].every(value => value === 0));
@@ -1253,10 +1269,11 @@ test('packaged Worker with native timers resumes cooperative slices without host
     assert.deepEqual(new Float32Array(full.values[0]), guide.evaluate(pose.input, pose.kind, pose.range));
 });
 
-test('packaged WeChat Worker solves probes and local receivers in isolated sessions on one host', async () => {
+test('packaged WeChat Worker solves both lighting paths in isolated sessions on one host', async () => {
     const bytes = await fs.readFile(path.join(__dirname, source, 'worker-source.ts'), 'utf8');
     const bundled = JSON.parse(bytes.match(/export const neuralProbeWorkerSource = (.+);/)[1]);
     const { createProbeGeometryGuide, createReceiverGeometryScene } = await import(source + '../../transport/geometry-guide.mjs');
+    const { constrainProbePrediction } = await import(source + '../solvers/hybrid-policy.mjs');
     const snapshot = roomWithDoor();
     const { positions, albedos, twoSided, lightDomain } = snapshot;
     const packed = { positions: positions.buffer, albedos: albedos.buffer, twoSided: twoSided.buffer, lightDomain };
@@ -1315,8 +1332,11 @@ test('packaged WeChat Worker solves probes and local receivers in isolated sessi
     assert.deepEqual(new Float32Array(pure.values[0]), expected);
     assert.ok(expected.some(value => value > 0));
     assert.equal(new Float32Array(send(2, evaluate).values[0]).length, 54);
-    const legacy = { prediction: new Float32Array(expected.length).buffer, confidence: 1 };
-    const ignored = send(1, { ...evaluate, poses: [{ ...pose, ...legacy }] });
+    const predict = { prediction: new Float32Array(expected.length).buffer };
+    const guided = send(1, { ...evaluate, poses: [{ ...pose, ...predict }] });
+    assert.deepEqual(new Float32Array(guided.values[0]), constrainProbePrediction(new Float32Array(predict.prediction), expected));
+    assert.notDeepEqual(new Float32Array(guided.values[0]), expected);
+    const ignored = send(1, { ...evaluate, poses: [{ ...pose, ...predict, confidence: 0 }] });
     assert.deepEqual(new Float32Array(ignored.values[0]), expected);
     const moved = send(1, { ...evaluate, poses: [{ ...pose, input: [1, 1, -1] }] });
     assert.notDeepEqual(new Float32Array(moved.values[0]), expected);
@@ -1383,18 +1403,20 @@ test('packaged WeChat Worker solves probes and local receivers in isolated sessi
     const resume = { type: 'geometry-guide-continue-bounces', resume: true };
     const interrupt = { ...resume, resume: false, interrupt: true };
     for (const [id, light] of [pose, spot].entries()) {
-        dispatch(1, { ...deferred, id, poses: [{ ...light, ...legacy }] });
+        const predicted = new Float32Array(27).fill(0.02);
+        const hybrid = { ...light, prediction: predicted.buffer };
+        dispatch(1, { ...deferred, id, poses: [hybrid] });
         assert.equal(resumes.length, 0);
         const first = replies.shift().payload;
         assert.equal(first.type, 'geometry-guide-first-bounce');
         const reference = oneBounce.evaluate(light.input, light.kind, light.range);
-        assert.deepEqual(new Float32Array(first.values[0]), reference);
+        assert.deepEqual(new Float32Array(first.values[0]), constrainProbePrediction(predicted, reference));
         dispatch(1, { ...resume, id });
         assert.equal(resumes.length, 1, 'higher bounces still run in a separate cooperative slice');
         receive(resumes.shift());
         const full = replies.shift().payload;
-        assert.equal(full.type, 'geometry-guide-result');
-        assert.deepEqual(new Float32Array(full.values[0]), allBounces.evaluate(light.input, light.kind, light.range));
+        const baseline = send(1, { ...evaluate, poses: [hybrid] });
+        assert.deepEqual(full.values[0], baseline.values[0], 'hybrid converges to the original Float32 SH');
     }
     dispatch(1, { ...deferred, id: 20 });
     assert.equal(replies.shift().payload.type, 'geometry-guide-first-bounce');
